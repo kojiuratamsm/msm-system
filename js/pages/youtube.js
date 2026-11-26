@@ -403,12 +403,12 @@ App.Pages.youtube = async function(targetScriptId = null) {
             </div>
 
             <div class="card" style="display: flex; flex-direction: column; padding: 24px; background: var(--bg-secondary);">
-                <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-light); padding-bottom: 16px; margin-bottom: 24px;">
-                    <div>
-                        <div style="display: flex; align-items: center; gap: 12px;">
-                            <h3 style="font-size: 1.2rem; margin: 0;">YouTube台本作成ツール</h3>
-                            <button class="btn-sm" style="background: #2b5585; color: white; border: none; padding: 4px 16px; border-radius: 4px; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 4px;" onclick="copyAllScriptFields()">一括コピー</button>
-                            <button class="btn-sm" style="background: #2b5585; color: white; border: none; padding: 4px 16px; border-radius: 4px; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 4px;" onclick="expandAllScriptFields()">一括拡大</button>
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; border-bottom: 1px solid var(--border-light); padding-bottom: 16px; margin-bottom: 24px;">
+                    <div style="flex: 0 0 auto;">
+                        <div style="display: flex; align-items: center; gap: 12px; flex-wrap: nowrap; white-space: nowrap;">
+                            <h3 style="font-size: 1.2rem; margin: 0; white-space: nowrap;">YouTube台本作成ツール</h3>
+                            <button class="btn-sm" style="background: #2b5585; color: white; border: none; padding: 4px 16px; border-radius: 4px; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 4px; white-space: nowrap; flex: 0 0 auto;" onclick="copyAllScriptFields()">一括コピー</button>
+                            <button class="btn-sm" style="background: #2b5585; color: white; border: none; padding: 4px 16px; border-radius: 4px; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 4px; white-space: nowrap; flex: 0 0 auto;" onclick="expandAllScriptFields()">一括拡大</button>
                         </div>
                         <div id="script-total-chars" style="font-size: 0.85rem; color: var(--primary); font-weight: bold; margin-top: 4px;">合計文字数: 0 文字 (空白抜き)</div>
                     </div>
@@ -892,21 +892,28 @@ App.Pages.youtube = async function(targetScriptId = null) {
         // 本物の textarea を一度 height:auto に潰すと、ページ全体の高さが一瞬縮んで
         // スクロール位置が動いてしまう(= Enter で画面が飛ぶ原因)ため、本物は触らない。
         let _measureBox = null;
+        const MEASURE_PROPS = ['boxSizing','fontFamily','fontSize','fontWeight','fontStyle','fontStretch','fontVariant','fontKerning','fontFeatureSettings',
+            'lineHeight','letterSpacing','wordSpacing','textIndent','textTransform','textRendering','whiteSpace','wordBreak','overflowWrap','lineBreak','tabSize',
+            'paddingTop','paddingRight','paddingBottom','paddingLeft','borderTopWidth','borderRightWidth','borderBottomWidth','borderLeftWidth','borderTopStyle','borderRightStyle','borderBottomStyle','borderLeftStyle','direction','writingMode'];
         const measureTextarea = (el, text) => {
             const w = el.getBoundingClientRect().width;
-            if (!w) return null;                       // 非表示のときは測れない
+            if (!w || !el.parentNode) return null;     // 非表示のときは測れない
             if (!_measureBox) {
                 _measureBox = document.createElement('textarea');
                 _measureBox.setAttribute('aria-hidden', 'true');
                 _measureBox.tabIndex = -1;
-                document.body.appendChild(_measureBox);
             }
             const m = _measureBox;
-            m.className = el.className;
-            m.setAttribute('style', el.getAttribute('style') || '');
-            m.style.cssText += ';position:fixed;left:-99999px;top:0;visibility:hidden;pointer-events:none;height:0;min-height:0;overflow:hidden;width:' + w + 'px;';
-            m.value = text;
+            // 本物と同じ親の中に置く(親の文字サイズ・CSSの当たり方を同じにするため)
+            if (m.parentNode !== el.parentNode) el.parentNode.appendChild(m);
             const cs = getComputedStyle(el);
+            MEASURE_PROPS.forEach(k => { m.style[k] = cs[k]; });
+            m.style.transition = 'none'; m.style.animation = 'none';   // 共通CSSの transition で寸法が途中の値になるのを防ぐ
+            m.style.position = 'fixed'; m.style.left = '-99999px'; m.style.top = '0';
+            m.style.visibility = 'hidden'; m.style.pointerEvents = 'none';
+            m.style.height = '0px'; m.style.minHeight = '0px'; m.style.maxHeight = 'none';
+            m.style.overflow = 'hidden'; m.style.width = w + 'px'; m.style.margin = '0';
+            m.value = text;
             return {
                 scrollH: Math.ceil(m.scrollHeight),
                 border: (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0),
@@ -946,6 +953,8 @@ App.Pages.youtube = async function(targetScriptId = null) {
             const h = measureTextareaHeight(el);
             if (h === null) return;
             el.style.overflowY = 'hidden';              // 内側スクロールバーが出入りして折り返しが変わるのを防ぐ
+            // 共通CSSの「transition: all」だと高さがじわじわ動き、広がり途中の値で文字が揺れたり余白が出たりするため、高さは即時に変える
+            if (!el.dataset.noHeightAnim) { el.style.transition = 'border-color 0.15s ease, box-shadow 0.15s ease'; el.dataset.noHeightAnim = '1'; }
             const cur = parseFloat(el.style.height) || 0;
             if (Math.abs(cur - h) >= 1) {
                 el.style.height = h + 'px';
@@ -963,6 +972,26 @@ App.Pages.youtube = async function(targetScriptId = null) {
         if (window._ytRefitHandler) window.removeEventListener('resize', window._ytRefitHandler);
         window._ytRefitHandler = () => { clearTimeout(_refitTimer); _refitTimer = setTimeout(refitAllBoxes, 150); };
         window.addEventListener('resize', window._ytRefitHandler);
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { clearTimeout(_refitTimer); _refitTimer = setTimeout(refitAllBoxes, 50); });
+
+        // 箱の横幅が変わったら(スクロールバーの出入り・画面幅の変更など)、折り返しが変わるので高さを測り直す
+        const setupWidthWatch = () => {
+            if (window._ytBoxObserver) window._ytBoxObserver.disconnect();
+            if (!window.ResizeObserver) return;
+            const lastW = new WeakMap();
+            const ro = new ResizeObserver((entries) => {
+                requestAnimationFrame(() => {
+                    withScrollKept(() => {
+                        entries.forEach(en => {
+                            const w = Math.round(en.contentRect.width);
+                            if (lastW.get(en.target) !== w) { lastW.set(en.target, w); autoResizeTextarea(en.target); }
+                        });
+                    });
+                });
+            });
+            window._ytBoxObserver = ro;
+            getScriptBoxes().forEach(el => ro.observe(el));
+        };
 
         // ---- ① 文字数をいつでも画面左上に表示 ----
         const setupFloatingCount = () => {
@@ -1025,6 +1054,7 @@ App.Pages.youtube = async function(targetScriptId = null) {
         // Initialize display
         if (activeTab === 'script') {
             setupFloatingCount();
+            setupWidthWatch();
             updateHistoryDropdown(targetScriptId);
             const filteredScripts = allScripts.filter(s => (s.videoType || 'long') === videoTypeTab);
             // targetScriptIdが指定されていればそれを優先ロード、なければ従来通り最初の台本
