@@ -408,6 +408,7 @@ App.Pages.youtube = async function(targetScriptId = null) {
                         <div style="display: flex; align-items: center; gap: 12px;">
                             <h3 style="font-size: 1.2rem; margin: 0;">YouTube台本作成ツール</h3>
                             <button class="btn-sm" style="background: #2b5585; color: white; border: none; padding: 4px 16px; border-radius: 4px; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 4px;" onclick="copyAllScriptFields()">一括コピー</button>
+                            <button class="btn-sm" style="background: #2b5585; color: white; border: none; padding: 4px 16px; border-radius: 4px; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 4px;" onclick="expandAllScriptFields()">一括拡大</button>
                         </div>
                         <div id="script-total-chars" style="font-size: 0.85rem; color: var(--primary); font-weight: bold; margin-top: 4px;">合計文字数: 0 文字 (空白抜き)</div>
                     </div>
@@ -421,7 +422,7 @@ App.Pages.youtube = async function(targetScriptId = null) {
                         </select>
                         <button class="btn-sm" style="border: 2px solid #dc3545; background: white; color: #dc3545; padding: 4px 16px; border-radius: 4px; cursor: pointer; transition: 0.2s; font-weight: bold;" onclick="deleteCurrentScript()"><i class="ph ph-trash"></i> 削除</button>
                         <button class="btn-secondary btn-sm" onclick="newScript()"><i class="ph ph-file-plus"></i> 新規作成</button>
-                        <button class="btn-primary btn-sm" onclick="saveScript()"><i class="ph ph-floppy-disk"></i> 保存</button>
+                        <button class="btn-primary btn-sm" onclick="saveScript()" title="⌘S（Windowsは Ctrl+S）でも保存できます"><i class="ph ph-floppy-disk"></i> 保存 <span style="font-size:0.7rem; opacity:0.85;">⌘S</span></button>
                     </div>
                 </div>
                 
@@ -487,7 +488,11 @@ App.Pages.youtube = async function(targetScriptId = null) {
             <div class="modal-overlay" id="script-expand-modal">
                 <div class="modal-content" style="max-width: 90vw; height: 90vh; display: flex; flex-direction: column; padding: 0;">
                     <div class="modal-header" style="padding: 16px 24px; border-bottom: 1px solid var(--border-light);">
-                        <h3 class="modal-title">台本 拡大表示</h3>
+                        <h3 class="modal-title" id="expanded-script-title" style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">台本 拡大表示</h3>
+                        <div id="expand-nav" style="display:flex; align-items:center; gap:8px; margin:0 16px; flex:0 0 auto;">
+                            <button type="button" id="expand-prev" onclick="expandScriptStep(-1)" style="border:2px solid #2b5585; background:#fff; color:#2b5585; font-weight:bold; font-size:1rem; padding:6px 18px; border-radius:6px; cursor:pointer;" title="前のボックス（←キー）">⬅️ 前へ</button>
+                            <button type="button" id="expand-next" onclick="expandScriptStep(1)" style="border:2px solid #2b5585; background:#fff; color:#2b5585; font-weight:bold; font-size:1rem; padding:6px 18px; border-radius:6px; cursor:pointer;" title="次のボックス（→キー）">次へ ➡️</button>
+                        </div>
                         <button class="modal-close" onclick="document.getElementById('script-expand-modal').classList.remove('active')"><i class="ph ph-x"></i></button>
                     </div>
                     <div class="modal-body" style="flex: 1; overflow-y: auto; padding: 40px; background: #fff; font-size: 2.5rem; line-height: 1.8; white-space: pre-wrap; font-weight: bold; color: #111;" id="expanded-script-content">
@@ -518,6 +523,21 @@ App.Pages.youtube = async function(targetScriptId = null) {
             el.style.color = d.color; el.style.background = d.bg; el.style.borderColor = d.border;
         };
 
+        // 画面をスクロールしているのは #page-content。再描画で高さが変わっても、見ている位置を動かさない
+        const withScrollKept = (fn) => {
+            const pc = document.getElementById('page-content');
+            const top = pc ? pc.scrollTop : 0;
+            try { fn(); } finally { if (pc && pc.scrollTop !== top) pc.scrollTop = top; }
+        };
+        // 内容が同じなら書き換えない(入力中に上の一覧が作り直されて画面が動くのを防ぐ)
+        const setHtmlIfChanged = (el, html) => {
+            if (el.dataset.lastHtml === html) return;
+            const inner = el.scrollTop;
+            el.innerHTML = html;
+            el.dataset.lastHtml = html;
+            if (inner) el.scrollTop = inner;
+        };
+
         const renderScriptBoard = () => {
             const chips = document.getElementById('script-status-chips');
             const list = document.getElementById('script-status-list');
@@ -531,18 +551,18 @@ App.Pages.youtube = async function(targetScriptId = null) {
                 const color = d ? d.color : 'var(--text-primary)';
                 return `<button type="button" onclick="setScriptStatusFilter('${value}')" style="cursor:pointer; padding:5px 12px; border-radius:999px; font-size:0.8rem; font-weight:bold; border:2px solid ${on ? (d ? d.border : 'var(--primary)') : 'var(--border-light)'}; background:${on ? (d ? d.bg : 'var(--bg-tertiary)') : 'white'}; color:${color}; display:inline-flex; align-items:center; gap:4px;">${d ? `<i class="ph ${d.icon}"></i>` : ''}${label} <span style="background:${d ? d.border : '#868E96'}; color:white; border-radius:999px; padding:0 7px; font-size:0.75rem;">${count}</span></button>`;
             };
-            chips.innerHTML = chip('all', 'すべて', mine.length, null) +
-                SCRIPT_STATUSES.map(d => chip(d.value, d.value, mine.filter(s => scriptStatusOf(s) === d.value).length, d)).join('');
+            setHtmlIfChanged(chips, chip('all', 'すべて', mine.length, null) +
+                SCRIPT_STATUSES.map(d => chip(d.value, d.value, mine.filter(s => scriptStatusOf(s) === d.value).length, d)).join(''));
 
             // 並び順は「新規作成した順」(新しい台本が上)で固定。開いたり状態を変えたりしても位置は動かない
             const rows = mine
                 .filter(s => filter === 'all' || scriptStatusOf(s) === filter)
                 .sort((a, b) => Number(b.id) - Number(a.id));
             if (!rows.length) {
-                list.innerHTML = `<div style="padding:20px; text-align:center; color:var(--text-secondary); font-size:0.9rem;">${mine.length ? 'この状態の台本はありません' : 'まだ台本がありません'}</div>`;
+                setHtmlIfChanged(list, `<div style="padding:20px; text-align:center; color:var(--text-secondary); font-size:0.9rem;">${mine.length ? 'この状態の台本はありません' : 'まだ台本がありません'}</div>`);
                 return;
             }
-            list.innerHTML = rows.map(s => {
+            setHtmlIfChanged(list, rows.map(s => {
                 const st = scriptStatusOf(s); const d = scriptStatusDef(st);
                 const isCurrent = String(s.id) === String(currentId);
                 const created = Number(s.id) > 1e12 ? new Date(Number(s.id)) : null;   // 台本のIDは作成時刻
@@ -554,7 +574,7 @@ App.Pages.youtube = async function(targetScriptId = null) {
                         ${SCRIPT_STATUSES.map(x => `<option value="${x.value}" ${x.value === st ? 'selected' : ''}>${x.value}</option>`).join('')}
                     </select>
                 </div>`;
-            }).join('');
+            }).join(''));
         };
 
         window.setScriptStatusFilter = (value) => {
@@ -631,20 +651,96 @@ App.Pages.youtube = async function(targetScriptId = null) {
             });
         };
 
+        // ---- 拡大表示(1ボックス / 前後移動 / 一括) ----
+        // 画面に並んでいる順(上から下)のボックス一覧
+        const getScriptBoxes = () => Array.from(document.querySelectorAll('textarea[id^="s-field-"]'));
+        const boxLabelOf = (el) => {
+            const lab = el.closest('.form-group')?.querySelector('label');
+            let t = lab ? lab.textContent.replace(/\s+/g, ' ').trim() : '';
+            return t.replace('※一括コピー対象外', '').replace(/[【】]/g, '').trim() || '項目';
+        };
+        let expandedBoxId = null;   // 今拡大している textarea の id。一括拡大中は null
+        const setNavVisible = (on) => {
+            const nav = document.getElementById('expand-nav');
+            if (nav) nav.style.display = on ? 'flex' : 'none';
+        };
+        const showExpandModal = () => {
+            const modal = document.getElementById('script-expand-modal');
+            if (!modal) return null;
+            // position: fixed が画面全体を覆うよう、body 直下に置く
+            if (modal.parentNode !== document.body) document.body.appendChild(modal);
+            modal.classList.add('active');
+            return modal;
+        };
+        const renderExpandedBox = () => {
+            const boxes = getScriptBoxes();
+            const idx = boxes.findIndex(b => b.id === expandedBoxId);
+            const el = boxes[idx];
+            if (!el) return;
+            document.getElementById('expanded-script-title').textContent = `台本 拡大表示　${boxLabelOf(el)}　(${idx + 1}/${boxes.length})`;
+            const body = document.getElementById('expanded-script-content');
+            body.textContent = el.value || '(内容がありません)';
+            body.scrollTop = 0;
+            const prev = document.getElementById('expand-prev'), next = document.getElementById('expand-next');
+            if (prev) { prev.disabled = idx <= 0; prev.style.opacity = prev.disabled ? '0.35' : '1'; prev.style.cursor = prev.disabled ? 'not-allowed' : 'pointer'; }
+            if (next) { next.disabled = idx >= boxes.length - 1; next.style.opacity = next.disabled ? '0.35' : '1'; next.style.cursor = next.disabled ? 'not-allowed' : 'pointer'; }
+        };
+
         window.expandScriptField = (id) => {
             const el = document.getElementById(`s-field-${id}`);
             if(!el) return;
-            const content = el.value || '(内容がありません)';
-            const modal = document.getElementById('script-expand-modal');
-            if(modal) {
-                // Ensure the modal is a direct child of body so position: fixed covers the whole screen
-                if (modal.parentNode !== document.body) {
-                    document.body.appendChild(modal);
-                }
-                document.getElementById('expanded-script-content').textContent = content;
-                modal.classList.add('active');
-            }
+            if (!showExpandModal()) return;
+            expandedBoxId = el.id;
+            setNavVisible(true);
+            renderExpandedBox();
         };
+
+        // 前(-1) / 次(+1) のボックスへ
+        window.expandScriptStep = (dir) => {
+            if (!expandedBoxId) return;
+            const boxes = getScriptBoxes();
+            const idx = boxes.findIndex(b => b.id === expandedBoxId);
+            const to = idx + dir;
+            if (idx < 0 || to < 0 || to >= boxes.length) return;
+            expandedBoxId = boxes[to].id;
+            renderExpandedBox();
+        };
+
+        // 一括拡大: 一括コピーと同じ内容(メモは対象外)を、見出し付きで大きく表示
+        window.expandAllScriptFields = () => {
+            let fullText = '';
+            for (let i = 1; i <= 22; i++) {
+                const el = document.getElementById(`s-field-${i}`);
+                if (!el) continue;
+                const val = el.value.trim();
+                if (!val) continue;
+                const labelEl = el.closest('.form-group')?.querySelector('label');
+                const labelText = labelEl ? labelEl.textContent : `項目 ${i}`;
+                fullText += `【${labelText}】\n${val}\n\n`;
+            }
+            if (!fullText.trim()) {
+                alert('拡大する内容がありません。');
+                return;
+            }
+            if (!showExpandModal()) return;
+            expandedBoxId = null;
+            setNavVisible(false);
+            document.getElementById('expanded-script-title').textContent = '台本 一括拡大表示';
+            const body = document.getElementById('expanded-script-content');
+            body.textContent = fullText.trim();
+            body.scrollTop = 0;
+        };
+
+        // 拡大表示中は ←/→ で前後のボックス、Esc で閉じる
+        if (window._ytExpandKeyHandler) document.removeEventListener('keydown', window._ytExpandKeyHandler);
+        window._ytExpandKeyHandler = (e) => {
+            const modal = document.getElementById('script-expand-modal');
+            if (!modal || !modal.classList.contains('active')) return;
+            if (e.key === 'ArrowLeft') { e.preventDefault(); window.expandScriptStep(-1); }
+            else if (e.key === 'ArrowRight') { e.preventDefault(); window.expandScriptStep(1); }
+            else if (e.key === 'Escape') { modal.classList.remove('active'); }
+        };
+        document.addEventListener('keydown', window._ytExpandKeyHandler);
 
         // --- (Initialization logic moved to the bottom) ---
 
@@ -667,7 +763,7 @@ App.Pages.youtube = async function(targetScriptId = null) {
             renderScriptBoard();
         };
 
-        window.saveScript = async (showAlert = true) => {
+        window.saveScript = async (showAlert = true, refreshList = false) => {
             let id = document.getElementById('script-id').value;
             const title = document.getElementById('s-field-1').value || '無題の台本';
             
@@ -695,14 +791,14 @@ App.Pages.youtube = async function(targetScriptId = null) {
             
             // 入力中（自動保存）にリストを再描画するとフォーカスが飛ぶ場合があるため、
             // 手動保存時か、新規作成した直後のみリストを更新する
-            if (showAlert || isNew) {
+            if (showAlert || isNew || refreshList) {
                 allScripts = await Store.getYTScripts();
-                updateHistoryDropdown(id);
+                withScrollKept(() => updateHistoryDropdown(id));
             } else {
                 // 自動保存:一覧だけ手元で更新する(入力欄のフォーカスは動かさない)
                 const local = allScripts.find(x => x.id == id);
                 if (local) Object.assign(local, data);
-                renderScriptBoard();
+                withScrollKept(() => renderScriptBoard());
             }
             
             if (showAlert) {
@@ -741,6 +837,7 @@ App.Pages.youtube = async function(targetScriptId = null) {
             
             // Wait for DOM to be ready before updating values
             setTimeout(() => {
+              withScrollKept(() => {
                 for(let i=1; i<=22; i++) {
                     const el = document.getElementById(`s-field-${i}`);
                     if(el && s.fields) {
@@ -753,6 +850,7 @@ App.Pages.youtube = async function(targetScriptId = null) {
                     memoEl.value = s.fields['memo'] || '';
                     autoResizeTextarea(memoEl);
                 }
+              });
                 updateScriptState();
             }, 50);
         };
@@ -763,6 +861,7 @@ App.Pages.youtube = async function(targetScriptId = null) {
             countTotalChars();
             if(targetElement) {
                 autoResizeTextarea(targetElement);
+                keepCaretVisible(targetElement);
             }
             
             // 自動保存（入力が止まってから1.5秒後に保存）
@@ -782,22 +881,150 @@ App.Pages.youtube = async function(targetScriptId = null) {
                     total += val.replace(/\s+/g, '').length;
                 }
             }
+            const text = `合計文字数: ${total.toLocaleString()} 文字 (空白抜き)`;
             const countDisplay = document.getElementById('script-total-chars');
-            if(countDisplay) {
-                countDisplay.textContent = `合計文字数: ${total.toLocaleString()} 文字 (空白抜き)`;
+            if(countDisplay) countDisplay.textContent = text;
+            const floatDisplay = document.getElementById('script-float-count');
+            if(floatDisplay) floatDisplay.textContent = text;
+        };
+
+        // 高さの計算は画面外の見えない textarea で行う。
+        // 本物の textarea を一度 height:auto に潰すと、ページ全体の高さが一瞬縮んで
+        // スクロール位置が動いてしまう(= Enter で画面が飛ぶ原因)ため、本物は触らない。
+        let _measureBox = null;
+        const measureTextarea = (el, text) => {
+            const w = el.getBoundingClientRect().width;
+            if (!w) return null;                       // 非表示のときは測れない
+            if (!_measureBox) {
+                _measureBox = document.createElement('textarea');
+                _measureBox.setAttribute('aria-hidden', 'true');
+                _measureBox.tabIndex = -1;
+                document.body.appendChild(_measureBox);
             }
+            const m = _measureBox;
+            m.className = el.className;
+            m.setAttribute('style', el.getAttribute('style') || '');
+            m.style.cssText += ';position:fixed;left:-99999px;top:0;visibility:hidden;pointer-events:none;height:0;min-height:0;overflow:hidden;width:' + w + 'px;';
+            m.value = text;
+            const cs = getComputedStyle(el);
+            return {
+                scrollH: Math.ceil(m.scrollHeight),
+                border: (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0),
+                borderTop: parseFloat(cs.borderTopWidth) || 0,
+                padBottom: parseFloat(cs.paddingBottom) || 0,
+                lineH: parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 15) * 1.6,
+            };
+        };
+        const measureTextareaHeight = (el) => {
+            const r = measureTextarea(el, el.value);
+            return r ? r.scrollH + r.border : null;
+        };
+
+        // 文字を打っている間、カーソルの行が画面から外れそうなときだけ、必要な分だけスクロールする
+        // (ボックスを広げたあとはブラウザ任せだとカーソルが画面の外に出たままになるため)
+        const keepCaretVisible = (el) => {
+            const pc = document.getElementById('page-content');
+            if (!pc || document.activeElement !== el) return;
+            const pos = el.selectionStart;
+            if (pos == null) return;
+            const r = measureTextarea(el, el.value.slice(0, pos) + '\u200b');
+            if (!r) return;
+            const rect = el.getBoundingClientRect();
+            const caretBottom = rect.top + r.borderTop + (r.scrollH - r.padBottom);
+            const caretTop = caretBottom - r.lineH;
+            const pr = pc.getBoundingClientRect();
+            const bandTop = pr.top + 56;        // 左上の文字数表示にかぶらない位置
+            const bandBottom = pr.bottom - 90;  // 下に少し余白を残す
+            if (caretBottom > bandBottom) pc.scrollTop += caretBottom - bandBottom;
+            else if (caretTop < bandTop) pc.scrollTop -= bandTop - caretTop;
         };
 
         const autoResizeTextarea = (el) => {
             if(!el) return;
-            const scrollPos = window.scrollY; // スクロール飛びを防ぐために現在の位置を記憶
-            el.style.height = 'auto'; // 一旦リセット
-            el.style.height = (el.scrollHeight) + 'px'; // 内容に合わせて拡張
-            window.scrollTo(0, scrollPos); // スクロール位置を元に戻す
+            const pc = document.getElementById('page-content');
+            const scrollTop = pc ? pc.scrollTop : 0;   // 本当にスクロールしている要素の位置を記憶
+            const h = measureTextareaHeight(el);
+            if (h === null) return;
+            el.style.overflowY = 'hidden';              // 内側スクロールバーが出入りして折り返しが変わるのを防ぐ
+            const cur = parseFloat(el.style.height) || 0;
+            if (Math.abs(cur - h) >= 1) {
+                el.style.height = h + 'px';
+                // 入力中の箱以外が伸び縮みしたときは、見ている位置を動かさない
+                if (pc && pc.scrollTop !== scrollTop && document.activeElement !== el) pc.scrollTop = scrollTop;
+            }
         };
+
+        // 画面の幅が変わったら、折り返しが変わるので全ボックスの高さを測り直す
+        const refitAllBoxes = () => {
+            if (!document.getElementById('script-board')) return;
+            withScrollKept(() => getScriptBoxes().forEach(autoResizeTextarea));
+        };
+        let _refitTimer = null;
+        if (window._ytRefitHandler) window.removeEventListener('resize', window._ytRefitHandler);
+        window._ytRefitHandler = () => { clearTimeout(_refitTimer); _refitTimer = setTimeout(refitAllBoxes, 150); };
+        window.addEventListener('resize', window._ytRefitHandler);
+
+        // ---- ① 文字数をいつでも画面左上に表示 ----
+        const setupFloatingCount = () => {
+            if (window._ytFloatCountCleanup) window._ytFloatCountCleanup();
+            if (!document.getElementById('script-board')) return;
+            const box = document.createElement('div');
+            box.id = 'script-float-count';
+            box.style.cssText = 'position:fixed; z-index:40; background:#fff; color:var(--primary); border:2px solid var(--primary); border-radius:999px; padding:4px 14px; font-size:0.9rem; font-weight:bold; box-shadow:0 2px 8px rgba(0,0,0,0.15); pointer-events:none; white-space:nowrap;';
+            document.body.appendChild(box);
+            const pc = document.getElementById('page-content');
+            const place = () => {
+                if (!pc) return;
+                const r = pc.getBoundingClientRect();
+                box.style.top = (r.top + 6) + 'px';
+                box.style.left = (r.left + 12) + 'px';
+            };
+            place();
+            window.addEventListener('resize', place);
+            // 台本の画面から離れたら消す
+            const obs = new MutationObserver(() => { if (!document.getElementById('script-board')) cleanup(); });
+            if (pc) obs.observe(pc, { childList: true });
+            function cleanup() {
+                obs.disconnect();
+                window.removeEventListener('resize', place);
+                box.remove();
+                window._ytFloatCountCleanup = null;
+            }
+            window._ytFloatCountCleanup = cleanup;
+            countTotalChars();
+        };
+
+        // ---- ② Command+S(Windowsは Ctrl+S)で保存 ----
+        const showSaveToast = (msg, ok = true) => {
+            document.getElementById('yt-save-toast')?.remove();
+            const t = document.createElement('div');
+            t.id = 'yt-save-toast';
+            t.textContent = msg;
+            t.style.cssText = `position:fixed; left:50%; bottom:40px; transform:translateX(-50%); z-index:10000; padding:12px 28px; border-radius:8px; color:#fff; font-weight:bold; font-size:1rem; background:${ok ? '#2B8A3E' : '#C92A2A'}; box-shadow:0 4px 16px rgba(0,0,0,0.25); pointer-events:none;`;
+            document.body.appendChild(t);
+            setTimeout(() => t.remove(), 1800);
+        };
+        if (window._ytSaveKeyHandler) document.removeEventListener('keydown', window._ytSaveKeyHandler);
+        window._ytSaveKeyHandler = async (e) => {
+            if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+            if ((e.key || '').toLowerCase() !== 's') return;
+            // 台本の画面を開いていないときは、ブラウザ本来の動作(ページ保存)に任せる
+            if (!document.getElementById('script-id') || !document.getElementById('s-field-1')) return;
+            e.preventDefault();
+            clearTimeout(autoSaveTimer);   // 保存済みの内容を、直後の自動保存が重ねて保存しないように
+            try {
+                await window.saveScript(false, true);
+                showSaveToast('保存しました（⌘S）');
+            } catch (err) {
+                console.error('保存に失敗しました', err);
+                showSaveToast('保存に失敗しました', false);
+            }
+        };
+        document.addEventListener('keydown', window._ytSaveKeyHandler);
 
         // Initialize display
         if (activeTab === 'script') {
+            setupFloatingCount();
             updateHistoryDropdown(targetScriptId);
             const filteredScripts = allScripts.filter(s => (s.videoType || 'long') === videoTypeTab);
             // targetScriptIdが指定されていればそれを優先ロード、なければ従来通り最初の台本
